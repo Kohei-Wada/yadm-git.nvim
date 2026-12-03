@@ -55,9 +55,19 @@ return {
 
 ## Configuration (Options)
 
-| Option | Type    | Default | Description                       |
-| ------ | ------- | ------- | --------------------------------- |
-| debug  | boolean | false   | Enable debug logging (vim.notify) |
+| Option       | Type    | Default | Description                                                                 |
+| ------------ | ------- | ------- | --------------------------------------------------------------------------- |
+| debug        | boolean | false   | Enable debug logging (vim.notify)                                           |
+| tracked_only | boolean | false   | Activate only in directories that contain at least one yadm-tracked file    |
+
+By default the plugin activates in any directory under `$HOME` that is not inside
+another Git repository, so `~/Pictures` or `~/Downloads` also point Git at your
+dotfiles. With `tracked_only = true` it activates only where yadm tracks a file at
+or below the current directory (e.g. `~/.config/nvim`, `~/.config`, `$HOME`).
+
+The list of tracked files is read once with `git ls-files` and cached; it is read
+again only when the yadm index changes. In a directory without tracked files the
+plugin stays inactive, so add the first file there with `yadm add` from a shell.
 
 ## Usage
 

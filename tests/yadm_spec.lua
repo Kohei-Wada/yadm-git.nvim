@@ -11,6 +11,8 @@ describe("yadm-git.yadm", function()
     orig_vim_fn = vim.fn
     orig_vim_env = vim.env
     orig_vim_uv = vim.uv
+    require("yadm-git.options").setup {}
+    yadm._tracked = nil
     logger = require "yadm-git.logger"
     stub(logger, "warn")
     stub(logger, "info")
@@ -114,6 +116,93 @@ describe("yadm-git.yadm", function()
       vim.fn.fnamemodify.returns "/var/home/testuser/.config/nvim/"
 
       assert.is_true(yadm.is_yadm_managed())
+    end)
+  end)
+
+  describe("is_yadm_managed with tracked_only", function()
+    local system_calls
+    local index_mtime
+    local orig_vim_system = vim.system
+
+    local function in_home_dir(cwd)
+      vim.fn.getcwd.returns(cwd)
+      vim.fn.finddir.returns ""
+      vim.fn.findfile.returns ""
+      vim.fn.isdirectory.on_call_with("/home/testuser/.local/share/yadm/repo.git").returns(1)
+      vim.fn.fnamemodify.returns(cwd .. "/")
+    end
+
+    before_each(function()
+      require("yadm-git.options").setup { tracked_only = true }
+      system_calls = 0
+      index_mtime = { sec = 1, nsec = 0 }
+      vim.uv = {
+        fs_stat = function(path)
+          assert.equals("/home/testuser/.local/share/yadm/repo.git/index", path)
+          return { mtime = index_mtime }
+        end,
+      }
+      vim.system = function(cmd, opts)
+        system_calls = system_calls + 1
+        assert.equals("/home/testuser", opts.cwd)
+        return {
+          wait = function()
+            return { code = 0, stdout = ".zshrc\0.config/nvim/init.lua\0.config/nvim/lua/plugins.lua\0" }
+          end,
+        }
+      end
+    end)
+
+    after_each(function()
+      vim.system = orig_vim_system
+    end)
+
+    it("returns true in a directory containing a tracked file", function()
+      in_home_dir "/home/testuser/.config/nvim"
+      assert.is_true(yadm.is_yadm_managed())
+    end)
+
+    it("returns true in an ancestor of a tracked file", function()
+      in_home_dir "/home/testuser/.config"
+      assert.is_true(yadm.is_yadm_managed())
+    end)
+
+    it("returns true in HOME itself", function()
+      in_home_dir "/home/testuser"
+      assert.is_true(yadm.is_yadm_managed())
+    end)
+
+    it("returns false in a directory without tracked files", function()
+      in_home_dir "/home/testuser/Pictures"
+      assert.is_false(yadm.is_yadm_managed())
+    end)
+
+    it("does not match a sibling that shares a prefix", function()
+      in_home_dir "/home/testuser/.config/nvim-old"
+      assert.is_false(yadm.is_yadm_managed())
+    end)
+
+    it("runs git only when the index changes", function()
+      in_home_dir "/home/testuser/.config/nvim"
+      yadm.is_yadm_managed()
+      yadm.is_yadm_managed()
+      assert.equals(1, system_calls)
+
+      index_mtime = { sec = 2, nsec = 0 }
+      yadm.is_yadm_managed()
+      assert.equals(2, system_calls)
+    end)
+
+    it("returns false when git ls-files fails", function()
+      vim.system = function()
+        return {
+          wait = function()
+            return { code = 128, stdout = "", stderr = "fatal" }
+          end,
+        }
+      end
+      in_home_dir "/home/testuser/.config/nvim"
+      assert.is_false(yadm.is_yadm_managed())
     end)
   end)
 

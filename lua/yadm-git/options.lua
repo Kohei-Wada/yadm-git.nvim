@@ -2,6 +2,7 @@ local M = {}
 
 M.defaults = {
   debug = false,
+  tracked_only = false,
 }
 
 M.setup = function(user_opts)
