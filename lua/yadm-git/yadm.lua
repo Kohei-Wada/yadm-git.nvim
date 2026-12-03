@@ -1,6 +1,7 @@
 local M = {}
 
 local logger = require "yadm-git.logger"
+local options = require "yadm-git.options"
 
 -- Resolve the user's home directory.
 -- Prefer `vim.fn.expand("~")` over `vim.uv.os_homedir()` or $HOME because on immutable distros
@@ -61,7 +62,51 @@ local function is_under_home()
   return vim.startswith(current_path, home .. "/")
 end
 
--- Main detection function using filesystem checks only
+-- Directories (relative to HOME, "" for HOME itself) that contain a yadm-tracked file.
+-- Rebuilt only when the index mtime changes, so most checks cost one stat.
+M._tracked = nil
+
+local function tracked_dirs(yadm_repo, home)
+  local stat = vim.uv.fs_stat(yadm_repo .. "/index")
+  if not stat then
+    return {}
+  end
+  local mtime = stat.mtime.sec .. "." .. stat.mtime.nsec
+  local cache = M._tracked
+  if cache and cache.repo == yadm_repo and cache.mtime == mtime then
+    return cache.dirs
+  end
+
+  local result = vim
+    .system({ "git", "--git-dir", yadm_repo, "--work-tree", home, "ls-files", "-z" }, { cwd = home, text = true })
+    :wait()
+  if result.code ~= 0 then
+    logger.warn("git ls-files failed: " .. (result.stderr or ""))
+    return {}
+  end
+
+  local dirs = {}
+  for file in result.stdout:gmatch "[^%z]+" do
+    local dir = file:match "^(.*)/[^/]*$"
+    while dir and not dirs[dir] do
+      dirs[dir] = true
+      dir = dir:match "^(.*)/[^/]*$"
+    end
+    dirs[""] = true
+  end
+  M._tracked = { repo = yadm_repo, mtime = mtime, dirs = dirs }
+  logger.debug "Rebuilt yadm tracked directory cache"
+  return dirs
+end
+
+local function contains_tracked_file(yadm_repo)
+  local home = get_home()
+  local cwd = vim.fn.fnamemodify(vim.fn.getcwd(), ":p"):gsub("/$", "")
+  local rel = cwd == home and "" or cwd:sub(#home + 2)
+  return tracked_dirs(yadm_repo, home)[rel] == true
+end
+
+-- Main detection function
 function M.is_yadm_managed()
   -- If there's a .git directory or file, it's regular git, not yadm
   if has_local_git() then
@@ -79,6 +124,11 @@ function M.is_yadm_managed()
   -- Check if current directory is under HOME (yadm's work tree)
   if not is_under_home() then
     logger.debug "Not under HOME directory - not yadm managed"
+    return false
+  end
+
+  if options.opts.tracked_only and not contains_tracked_file(yadm_repo) then
+    logger.debug "No yadm-tracked file under current directory - not yadm managed"
     return false
   end
 
